@@ -35,9 +35,10 @@ export interface Variables<Context> {
     Omit<Message, 'body' | 'retry' | 'ack'>;
 }
 
-export interface Handler<Content, Context> {
-  (message: Content, context: Context): Promise<void>;
-}
+export type Handler<Content, Context> = (
+  message: Content,
+  context: Context
+) => Promise<void>;
 
 export type MessageHandlers<QueueData extends DataShape, Context> = {
   [Term in keyof QueueData]: Handler<QueueData[Term], Variables<Context>>;
@@ -72,13 +73,12 @@ export interface BatchInfo {
  * A handler registered with `{ processAsBatch: true }`: all messages of its
  * handler name within a consumer batch are passed in a single call.
  */
-export interface BatchHandler<Content, Context> {
-  (messages: BatchMessage<Content, Context>[], batch: BatchInfo): Promise<void>;
-}
+export type BatchHandler<Content, Context> = (
+  messages: BatchMessage<Content, Context>[],
+  batch: BatchInfo
+) => Promise<void>;
 
-export interface ContextFn<Environment, Context> {
-  (
-    env: Environment,
-    params: GenericQueueDataParams
-  ): Context | Promise<Context>;
-}
+export type ContextFn<Environment, Context> = (
+  env: Environment,
+  params: GenericQueueDataParams
+) => Context | Promise<Context>;

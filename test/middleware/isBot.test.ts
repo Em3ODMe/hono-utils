@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { Hono } from 'hono';
-import { isBot, type HonoIsBotVariables } from '@/middleware/isBot';
-import { logger, type HonoLoggerVariables } from '@/middleware/logger';
+import type { Hono } from 'hono';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { type HonoIsBotVariables, isBot } from '@/middleware/client/isBot';
+import { type HonoLoggerVariables, logger } from '@/middleware/logging/logger';
 import { createMiddlewareTester } from '../utils';
 
 type Env = {

@@ -21,6 +21,10 @@ describe('sha256Hex', () => {
     expect(a).not.toBe(b);
     expect(a).not.toBe(c);
   });
+
+  it('rejects an empty secret', async () => {
+    await expect(sha256Hex('', 'body')).rejects.toThrow(RangeError);
+  });
 });
 
 describe('timingSafeEqualHex', () => {
@@ -36,6 +40,13 @@ describe('timingSafeEqualHex', () => {
       timingSafeEqualHex(RFC4231_HEX, '0'.repeat(RFC4231_HEX.length))
     ).toBe(false);
     expect(timingSafeEqualHex(RFC4231_HEX, 'deadbeef')).toBe(false);
+  });
+
+  it('rejects empty strings, odd-length strings, and non-hex characters', () => {
+    expect(timingSafeEqualHex('', '')).toBe(false);
+    expect(timingSafeEqualHex('abc', 'abc')).toBe(false);
+    expect(timingSafeEqualHex('zzzz', 'zzzz')).toBe(false);
+    expect(timingSafeEqualHex(RFC4231_HEX, '')).toBe(false);
   });
 });
 

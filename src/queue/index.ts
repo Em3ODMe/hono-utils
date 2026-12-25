@@ -1,2 +1,3 @@
 export * from './QueueHandler';
-export type { MessageHandlers, ContextFn } from './types';
+
+export type { ContextFn, MessageHandlers } from './types';

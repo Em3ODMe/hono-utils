@@ -1,9 +1,3 @@
-import type {
-  Message,
-  Queue,
-  MessageBatch,
-  QueueRetryOptions,
-} from '@cloudflare/workers-types';
 import { calculateClampedBackoff } from './backoff';
 import type {
   BatchHandler,

@@ -8,15 +8,17 @@ import type {
   Queue,
   QueueMetrics,
 } from '@cloudflare/workers-types';
-import { ContextFn, GenericQueueData, MessageHandlers } from '@/queue/types';
+import type {
+  ContextFn,
+  GenericQueueData,
+  MessageHandlers,
+} from '@/queue/types';
 import type { BatchInfo, BatchMessage } from '@/queue/types';
 
 const mockQueue: Queue<unknown> = {
   send: vi.fn(),
   sendBatch: vi.fn(),
-  metrics: async function (): Promise<QueueMetrics> {
-    return {} as QueueMetrics;
-  },
+  metrics: async (): Promise<QueueMetrics> => ({}) as QueueMetrics,
 };
 
 const createEventId = () => 'fixed-event-id';

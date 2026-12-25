@@ -7,13 +7,13 @@ A collection of helpers to simplify building Hono-based applications, including 
 ## Installation
 
 ```bash
-// npm
+# npm
 npm install hono-utils
 
-// pnpm
+# pnpm
 pnpm add hono-utils
 
-// yarn
+# yarn
 yarn add hono-utils
 ```
 
@@ -22,7 +22,13 @@ yarn add hono-utils
 ### Middleware
 
 ```ts
-import { clientInfo } from 'hono-utils';
+import {
+  clientInfo,
+  sanitizeJson,
+  sanitizeParams,
+  sanitizeQueryParams,
+  ThreatAlertError,
+} from 'hono-utils';
 ```
 
 ### Queue
@@ -34,7 +40,7 @@ import { QueueHandler } from 'hono-utils';
 ### Crypto
 
 ```ts
-import { PBKDF2, SHA, HMAC } from 'hono-utils/crypto';
+import { HMAC, JWT, PBKDF2, PKCE, Random, SHA, TOTP } from 'hono-utils/crypto';
 ```
 
 ### Client
@@ -52,7 +58,7 @@ import { onError, onNotFound } from 'hono-utils';
 ### Utils
 
 ```ts
-import { formatZodError, getSecretValue } from 'hono-utils';
+import { formatZodError, getSecretValue } from 'hono-utils/utils';
 ```
 
 ## Detailed Documentation
@@ -65,8 +71,12 @@ All modules are documented in one consolidated knowledge base:
 
 - Crypto
   - [HMAC](.agents/skills/hono-utils/reference.md#hmac)
+  - [JWT](.agents/skills/hono-utils/reference.md#jwt)
   - [pbkdf2](.agents/skills/hono-utils/reference.md#pbkdf2)
+  - [PKCE](.agents/skills/hono-utils/reference.md#pkce)
+  - [Random](.agents/skills/hono-utils/reference.md#random)
   - [sha](.agents/skills/hono-utils/reference.md#sha)
+  - [TOTP](.agents/skills/hono-utils/reference.md#totp)
 
 - Middleware
   - [clientInfo](.agents/skills/hono-utils/reference.md#clientinfo)
@@ -77,6 +87,11 @@ All modules are documented in one consolidated knowledge base:
   - [queryValidator](.agents/skills/hono-utils/reference.md#queryvalidator)
   - [queue](.agents/skills/hono-utils/reference.md#queue-middleware)
   - [response](.agents/skills/hono-utils/reference.md#response)
+  - [routeLogger](.agents/skills/hono-utils/reference.md#routelogger)
+  - [sanitizeJson](.agents/skills/hono-utils/reference.md#sanitizejson)
+  - [sanitizeParams](.agents/skills/hono-utils/reference.md#sanitizeparams)
+  - [sanitizeQueryParams](.agents/skills/hono-utils/reference.md#sanitizequeryparams)
+  - [ThreatAlertError](.agents/skills/hono-utils/reference.md#threat-alerts-in-apponerror)
   - [withLogger](.agents/skills/hono-utils/reference.md#withlogger)
 
 - Queue
@@ -99,7 +114,7 @@ it available to agents in a consuming project, register it as a skill source:
 ```jsonc
 // opencode.jsonc
 {
-  "skills": ["./node_modules/hono-utils/.agents/skills"],
+  "skills": ["./node_modules/hono-utils/.agents/skills"]
 }
 ```
 

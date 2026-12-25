@@ -1,4 +1,4 @@
-import { Env, Hono, MiddlewareHandler } from 'hono';
+import { type Env, Hono, type MiddlewareHandler } from 'hono';
 
 export const createMiddlewareTester = <Environment extends Env>(
   variables?: Partial<Environment['Variables']>,

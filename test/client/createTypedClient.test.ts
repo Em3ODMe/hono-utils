@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { DetailedError, hc, parseResponse } from 'hono/client';
-import type { Hono } from 'hono';
+import type { Env, Hono, Schema } from 'hono';
 import { createTypedClient } from '@/client/createTypedClient';
 
 // Mock 'hono/client' to control parseResponse and spy on hc
@@ -13,8 +13,7 @@ vi.mock('hono/client', async (importOriginal) => {
   };
 });
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type MockApp = Hono<any, any, any>;
+type MockApp = Hono<Env, Schema, string>;
 type MockResponse = { id: number; name: string };
 
 describe('createTypedClient', () => {

@@ -5,6 +5,108 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-25
+
+### Added
+
+- **Sanitization middleware** — `sanitizeParams`, `sanitizeQueryParams`, and
+  `sanitizeJson` validate URL params, query params, and JSON body fields
+  against per-field `SanitizeRule`s (`schema`, `maxLength`, `minLength`,
+  `normalize`) and expose strongly-typed `c.var.getParams()` /
+  `c.var.getQueryParams()` / `c.var.getJson()`. Detected threats throw
+  `ThreatAlertError` (now exported from the main entry, together with the
+  `SanitizeRule`, `SecurityAlert`, and `SanitizeResult` types) for handling
+  in `app.onError`, or a plain 400 with
+  `badRequestOnFailure: true`; validation issues and malformed JSON always
+  return 400. Params and query values are decoded double-encoding-safe before
+  scanning, and `sanitizeQueryParams`/`sanitizeJson` preserve Hono RPC (`hc`)
+  input/output types.
+- **`routeLogger` middleware.** Injects a `routeLogger()` function into the
+  context that returns the request logger scoped to an area named after the
+  matched route's path (e.g. `/users/:id`). Requires the `logger` middleware
+  to be registered first.
+- **`JWT` module** (`hono-utils/crypto`). Zero-dependency Compact JWS
+  (`HS256`, `RS256`, `ES256`), JWK, and JWKS utilities built on Web Crypto:
+  `sign`/`verify` with algorithm pinning, `exp`/`nbf` validation with
+  `clockTolerance`, optional `issuer`/`audience` checks, `decode`,
+  `generateKeyPair`, `exportJWK`, `importJWK`, `jwkThumbprint`, `buildJWKS`,
+  and `verifyWithJWKS`. `alg: none` and `crit` headers are rejected, and
+  `HS256` signing requires a secret of at least 32 bytes.
+- **`Random` module** (`hono-utils/crypto`). Cryptographically secure
+  generators (`hex`, `base64`, `base64url`, `base32`) and RFC 4648 byte
+  encoders/decoders (`encodeHex`/`decodeHex`, `encodeBase64`/`decodeBase64`,
+  `encodeBase64Url`/`decodeBase64Url`, `encodeBase32`/`decodeBase32`), shared
+  by `JWT`, `PKCE`, and `TOTP`.
+- **`PKCE` module** (`hono-utils/crypto`). RFC 7636 `S256` helpers:
+  `generateVerifier`, `challenge`, and constant-time `verify`, validating
+  verifiers per RFC 7636 §4.1.
+- **`TOTP` module** (`hono-utils/crypto`). RFC 6238 / RFC 4226 helpers
+  compatible with Google Authenticator, 1Password, and Authy:
+  `generateSecret`, `generateUrl`, `generateCode`, and `verify` (with
+  `window`). Secrets must decode to at least 16 bytes (128 bits).
+- **`hono-utils/utils` entry point.** `formatZodError` and `getSecretValue`
+  are now published as a dedicated subpath (new build entry and
+  `package.json` `exports`). `formatZodError` also accepts a raw
+  `z.core.$ZodIssue[]` list, not just a `ZodError`.
+
+### Changed
+
+- **Middleware modules reorganized into area subfolders** (`client/`,
+  `logging/`, `sanitization/`, `validation/`) with extracted `types.ts` and
+  `utils.ts` files (`extractClientInfo`, `detectBot`, `resolveQueueBinding`,
+  `setResponseHandlers`). Middleware implementations switched from
+  `createMiddleware` to `defineMiddleware` (`hono/handler`). Public import
+  paths are unchanged.
+- **Hono `^5`.** `hono` bumped from `^4.13.13` to `^5.0.5`; the
+  `@cloudflare/workers-types` peer dependency bumped to `^5.20261217.1` and
+  `zod` to `^4.6.7`.
+- **`formatZodError` and `getSecretValue` are no longer re-exported from the
+  `hono-utils` root** — import them from `hono-utils/utils` (**breaking**).
+- **`SHA.generateSalt`** now validates `length` as an integer in
+  `[16, 1024]` and throws `RangeError` otherwise. `SHA.hash` now
+  length-prefixes the `pepper`, `input`, and `salt` segments before hashing
+  to prevent boundary collisions (`hash({ pepper: 'ab', input: 'c' })` no
+  longer equals `hash({ pepper: 'a', input: 'bc' })`) — digests of
+  salted/peppered inputs change (**breaking**).
+- **`createTypedClient`** — the app type constraint is now
+  `Hono<Env, Schema, string>` instead of `Hono<any, any, any>`.
+- **`QueueHandler`** — Cloudflare Queue types now resolve from the ambient
+  `@cloudflare/workers-types` instead of explicit imports, and
+  `Handler`/`BatchHandler`/`ContextFn` are type aliases.
+- **ESLint and Prettier replaced by Biome** (`biome.json`). `lint`,
+  `lint:fix`, `format`, and `format:check` now run Biome, a `check` script
+  was added, and the Husky pre-commit hook runs `format` + `lint:fix`.
+  `tsconfig.json` enables `skipLibCheck`, and `vitest` was bumped to
+  `^5.1.2`.
+- **Documentation.** The README, the consolidated knowledge base
+  (`.agents/skills/hono-utils/reference.md`), the skill index (`SKILL.md`),
+  and `CONTRIBUTING.md` were updated for the new crypto modules, the
+  sanitization middleware, `routeLogger`, the `utils` entry point, and the
+  Biome toolchain.
+
+### Security
+
+- **`PBKDF2.hash`** requires at least 1,000 iterations (NIST SP 800-132) and
+  caps inputs/salts at 1,024 bytes; **`PBKDF2.verify`** completes the key
+  derivation before checking `storedHash`, preventing timing-based user
+  enumeration via malformed hashes.
+- **`HMAC.sha256Hex`** rejects empty secrets; **`HMAC.timingSafeEqualHex`**
+  validates hex input before the constant-time byte comparison.
+
+### Removed
+
+- **`.agents/skills/hono/SKILL.md`** — the vendored Hono skill was removed
+  from the repository.
+- **ESLint and Prettier configuration** (`eslint.config.js`, `.prettierrc`,
+  `.prettierignore`) and their dev dependencies.
+
+### Fixed
+
+- **Test suite** — test imports now mirror the reorganized `src/` layout, the
+  Zod 4 error-message expectations in the sanitizer tests were updated, and
+  `expectTypeOf(...).returns` assertions were corrected. The full suite
+  (326 tests) passes and type-checks cleanly.
+
 ## [0.7.4] - 2026-10-20
 
 ### Added
@@ -90,6 +192,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`@paralleldrive/cuid2` dependency.** Event IDs are now generated via the configurable `createEventId` (defaulting to `crypto.randomUUID()`).
 - **`MiddlewaredWithLoggingCapability` fallback loggers.** The "dummy" logger fallbacks in `clientInfo` and `isBot` were removed in favor of the real request logger.
 
+[0.8.1]: https://github.com/Em3ODMe/hono-utils/releases/tag/0.8.1
 [0.7.3]: https://github.com/Em3ODMe/hono-utils/releases/tag/0.7.3
 [0.7.2]: https://github.com/Em3ODMe/hono-utils/releases/tag/0.7.2
 [0.7.1]: https://github.com/Em3ODMe/hono-utils/releases/tag/0.7.1

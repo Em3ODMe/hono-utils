@@ -18,13 +18,16 @@ const queueHandler = {
     setContext: vi.fn(),
   },
   addHandler: vi.fn(),
-} as unknown as QueueHandler<any, Record<string, unknown>, unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
+} as unknown as QueueHandler<
+  Record<string, unknown>,
+  Record<string, unknown>,
+  unknown
+>;
 
 type Env = {
   Bindings: { QUEUE: Queue };
   Variables: {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    QUEUE: QueueHandler<any, unknown, unknown>;
+    QUEUE: QueueHandler<Record<string, unknown>, unknown, unknown>;
     language: string;
   } & HonoLoggerVariables;
 };

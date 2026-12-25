@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { hash, verify } from '@/crypto/pbkdf2';
 
 describe('PBKDF2 Module', () => {
@@ -150,9 +150,11 @@ describe('PBKDF2 Module', () => {
       await expect(hash('password', SALT, 1000.5)).rejects.toThrow(RangeError);
     });
 
-    it('rejects zero or negative iteration counts', async () => {
+    it('rejects zero, negative, or below-minimum (< 1000) iteration counts in hash', async () => {
       await expect(hash('password', SALT, 0)).rejects.toThrow(RangeError);
       await expect(hash('password', SALT, -5)).rejects.toThrow(RangeError);
+      await expect(hash('password', SALT, 1)).rejects.toThrow(RangeError);
+      await expect(hash('password', SALT, 999)).rejects.toThrow(RangeError);
     });
 
     it('rejects excessively large iteration counts (DoS guard)', async () => {
@@ -163,7 +165,17 @@ describe('PBKDF2 Module', () => {
 
     it('verify also rejects out-of-range iteration counts', async () => {
       const h = await hash('password', SALT, 1000);
+      await expect(verify('password', SALT, h, 0)).rejects.toThrow(RangeError);
       await expect(verify('password', SALT, h, 10_000_000)).rejects.toThrow(
+        RangeError
+      );
+    });
+
+    it('rejects excessively long inputs or salts (> 1024 bytes)', async () => {
+      await expect(hash('a'.repeat(1025), SALT, 1000)).rejects.toThrow(
+        RangeError
+      );
+      await expect(hash('password', 's'.repeat(1025), 1000)).rejects.toThrow(
         RangeError
       );
     });

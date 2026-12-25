@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono } from 'hono';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { queryValidator } from '@/middleware/queryValidator';
+import { queryValidator } from '@/middleware/validation/queryValidator';
 
 describe('queryValidator', () => {
   let app: Hono;

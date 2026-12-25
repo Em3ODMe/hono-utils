@@ -2,5 +2,16 @@ allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
   - hierarchical-area-logger@0.3.0 || 0.4.0 || 0.4.1
-  - hono@4.12.30
-  - '@cloudflare/workers-types@5.20260713.1 || 5.20261011.1 || 5.20261019.1'
+  - hono@4.12.30 || 5.0.5
+  - "@cloudflare/workers-types@5.20260713.1 || 5.20261011.1 || 5.20261019.1"
+  - "@biomejs/biome@2.6.12"
+  - "@biomejs/cli-android-arm64@2.6.12"
+  - "@biomejs/cli-android-x64@2.6.12"
+  - "@biomejs/cli-darwin-arm64@2.6.12"
+  - "@biomejs/cli-darwin-x64@2.6.12"
+  - "@biomejs/cli-linux-arm64-musl@2.6.12"
+  - "@biomejs/cli-linux-arm64@2.6.12"
+  - "@biomejs/cli-linux-x64-musl@2.6.12"
+  - "@biomejs/cli-linux-x64@2.6.12"
+  - "@biomejs/cli-win32-arm64@2.6.12"
+  - "@biomejs/cli-win32-x64@2.6.12"

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Hono } from 'hono';
+import type { Hono } from 'hono';
 import {
   type HonoI18nVariables,
   type HonoLanguageVariables,
@@ -102,43 +102,43 @@ describe(i18n.name, () => {
   });
 
   describe('should success with queue', () => {
-    it('should success', async () => {
+    it('should translate a simple key for English', async () => {
       const translation = queue('en');
 
       expect(translation('hello')).toBe('hello');
     });
-    it('should success', async () => {
+    it('should translate a simple key for French', async () => {
       const translation = queue('fr');
 
       expect(translation('hello')).toBe('bonjour');
     });
-    it('should success with nested key', async () => {
+    it('should translate a nested key for English', async () => {
       const translation = queue('en');
 
       expect(translation('town.name')).toBe('town');
     });
-    it('should success with nested key', async () => {
+    it('should translate a nested key for French', async () => {
       const translation = queue('fr');
 
       expect(translation('town.name')).toBe('ville');
     });
-    it('should success with nested key', async () => {
+    it('should translate a nested key in the default language', async () => {
       const translation = queue();
 
       expect(translation('town.name')).toBe('town');
     });
-    it('should success with nested key', async () => {
+    it('should return the raw key when it is missing in the default language', async () => {
       const translation = queue();
 
       // @ts-expect-error - intentionally missing key to exercise runtime fallback
       expect(translation('town.not-exist')).toBe('town.not-exist');
     });
-    it('should success with variable', async () => {
+    it('should interpolate variables in the default language', async () => {
       const translation = queue();
 
       expect(translation('world', { name: 'world' })).toBe('Hello world');
     });
-    it('should success with variable', async () => {
+    it('should interpolate variables for German', async () => {
       const translation = queue('de' as keyof typeof translations);
 
       expect(translation('world', { name: 'world' })).toBe('Hello world');

@@ -1,5 +1,5 @@
-import { HTTPException } from 'hono/http-exception';
-import type { ErrorHandler, Env } from 'hono';
+import type { Env, ErrorHandler } from 'hono';
+import type { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { defaultMessageMap } from './constants';
 

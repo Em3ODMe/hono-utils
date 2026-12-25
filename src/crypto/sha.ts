@@ -1,10 +1,33 @@
+/** Bounds for raw random byte length in `generateSalt`. */
+const MIN_SALT_BYTES = 16;
+const MAX_SALT_BYTES = 1_024;
+
 /**
- * Generates a cryptographically strong random salt.
+ * Generates a cryptographically strong random salt encoded as Base64.
+ *
+ * @param {number} [length=16] - Number of random bytes to generate (must be an integer in [16, 1024]).
+ * @returns {string} Base64-encoded random salt.
+ * @throws {RangeError} If `length` is not an integer between 16 and 1,024.
  */
 export function generateSalt(length: number = 16): string {
+  if (
+    !Number.isInteger(length) ||
+    length < MIN_SALT_BYTES ||
+    length > MAX_SALT_BYTES
+  ) {
+    throw new RangeError(
+      `length must be an integer between ${MIN_SALT_BYTES} and ${MAX_SALT_BYTES}`
+    );
+  }
+
   const buffer = new Uint8Array(length);
   crypto.getRandomValues(buffer);
-  return btoa(String.fromCharCode(...buffer));
+
+  let binary = '';
+  for (let i = 0; i < buffer.length; i++) {
+    binary += String.fromCharCode(buffer[i]);
+  }
+  return btoa(binary);
 }
 
 /**
@@ -36,15 +59,31 @@ export async function hash({
   pepper?: string;
   salt?: string;
 }): Promise<string> {
-  let textToHash = input;
-  if (pepper) {
-    textToHash = `${pepper}${input}`;
+  const encoder = new TextEncoder();
+  const hasPepper = Boolean(pepper);
+  const hasSalt = Boolean(salt);
+
+  let buffer: Uint8Array;
+  if (!hasPepper && !hasSalt) {
+    buffer = encoder.encode(input);
+  } else {
+    // Length-prefix each component (in UTF-8 bytes) to prevent canonicalization
+    // boundary collisions such as hash({ pepper: "ab", input: "c" }) ===
+    // hash({ pepper: "a", input: "bc" }).
+    const pepperValue = pepper ?? '';
+    const saltValue = salt ?? '';
+    const pepperBytes = encoder.encode(pepperValue).byteLength;
+    const inputBytes = encoder.encode(input).byteLength;
+    const saltBytes = encoder.encode(saltValue).byteLength;
+    buffer = encoder.encode(
+      `${pepperBytes}:${pepperValue}:${inputBytes}:${input}:${saltBytes}:${saltValue}`
+    );
   }
-  if (salt) {
-    textToHash = `${textToHash}${salt}`;
-  }
-  const buffer = new TextEncoder().encode(textToHash);
-  const hashBuffer = await crypto.subtle.digest(algorithm, buffer);
+
+  const hashBuffer = await crypto.subtle.digest(
+    algorithm,
+    buffer as BufferSource
+  );
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   const hashedString = hashArray
     .map((byte) => byte.toString(16).padStart(2, '0'))

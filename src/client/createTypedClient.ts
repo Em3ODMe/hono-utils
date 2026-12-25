@@ -1,9 +1,7 @@
-import { hc } from 'hono/client';
-import { parseResponse } from 'hono/client';
-import type { ClientResponse } from 'hono/client';
-import type { Hono } from 'hono';
-import type { ContentfulStatusCode, StatusCode } from 'hono/utils/http-status';
+import type { Env, Hono, Schema } from 'hono';
+import { type ClientResponse, hc, parseResponse } from 'hono/client';
 import { HTTPException } from 'hono/http-exception';
+import type { ContentfulStatusCode, StatusCode } from 'hono/utils/http-status';
 
 type ErrorBody = Record<string, unknown>;
 
@@ -23,8 +21,7 @@ export interface CreateTypedClientOptions {
   errorHandler?: (status: StatusCode | number, body?: ErrorBody) => never;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const createTypedClient = <TApp extends Hono<any, any, any>>() => {
+export const createTypedClient = <TApp extends Hono<Env, Schema, string>>() => {
   return (options: CreateTypedClientOptions) =>
     async <TSuccessData>(
       fn: (

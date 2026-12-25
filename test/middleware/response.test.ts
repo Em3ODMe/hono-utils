@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BodyInit, ResponseInit } from '@cloudflare/workers-types';
 import { type HonoResponseVariables, response } from '@/middleware/response';
-import { HonoLoggerVariables } from '@/middleware/logger';
+import type { HonoLoggerVariables } from '@/middleware/logging';
 import { createMiddlewareTester } from '../utils';
 
 type Env = {
@@ -45,7 +45,7 @@ describe(response.name, () => {
   });
 
   describe('success method', () => {
-    it('should success', async () => {
+    it('should return a message without data', async () => {
       const app = createMiddlewareTester<Env>(undefined, response);
       app.get('/test', async (c) => {
         return c.var.res.success('ok');
@@ -58,7 +58,7 @@ describe(response.name, () => {
         message: 'ok',
       });
     });
-    it('should success', async () => {
+    it('should return a message with data', async () => {
       const app = createMiddlewareTester<Env>(undefined, response);
       app.get('/test', async (c) => {
         return c.var.res.success('ok', { test: 'test' });

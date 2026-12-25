@@ -1,13 +1,16 @@
 ---
+
 description: Primary maintainer agent for the hono-utils library. Implements features, fixes bugs, and keeps the project healthy end to end.
 mode: primary
 permissions:
-  - action: shell
-    resource: 'git push *'
-    effect: ask
-  - action: shell
-    resource: 'npm publish *'
-    effect: ask
+
+- action: shell
+  resource: 'git push *'
+  effect: ask
+- action: shell
+  resource: 'npm publish *'
+  effect: ask
+
 ---
 
 # Role

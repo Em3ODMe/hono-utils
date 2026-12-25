@@ -1,10 +1,7 @@
-export * from './logger';
-export * from './jsonValidator';
-export * from './isBot';
+export * from './client';
 export * from './i18n';
+export * from './logging';
 export * from './queue';
 export * from './response';
-export * from './clientInfo';
-export * from './queryValidator';
-export * from './withLogger';
-export type { MiddlewareWithLoggingCapability } from './types';
+export * from './sanitization';
+export * from './validation';

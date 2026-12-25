@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { hash, generateSalt } from '@/crypto/sha';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { generateSalt, hash } from '@/crypto/sha';
 
 /**
  * Test suite for the SHA crypto utilities.
@@ -122,6 +122,16 @@ describe('SHA Crypto Module', () => {
       expect(sha256).not.toBe(sha512);
       expect(sha384).not.toBe(sha512);
     });
+
+    it('prevents boundary collisions between pepper, input, and salt', async () => {
+      const h1 = await hash({ pepper: 'ab', input: 'c' });
+      const h2 = await hash({ pepper: 'a', input: 'bc' });
+      expect(h1).not.toBe(h2);
+
+      const h3 = await hash({ input: 'ab', salt: 'c' });
+      const h4 = await hash({ input: 'a', salt: 'bc' });
+      expect(h3).not.toBe(h4);
+    });
   });
 
   /**
@@ -148,9 +158,12 @@ describe('SHA Crypto Module', () => {
       expect(s1).not.toBe(s2);
     });
 
-    it('should return empty string when length 0 is requested', () => {
-      const salt = generateSalt(0);
-      expect(salt).toBe('');
+    it('should reject out-of-range or non-integer salt lengths', () => {
+      expect(() => generateSalt(0)).toThrow(RangeError);
+      expect(() => generateSalt(15)).toThrow(RangeError);
+      expect(() => generateSalt(-1)).toThrow(RangeError);
+      expect(() => generateSalt(16.5)).toThrow(RangeError);
+      expect(() => generateSalt(1025)).toThrow(RangeError);
     });
   });
 

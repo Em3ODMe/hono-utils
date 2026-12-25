@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { type HonoLoggerVariables, logger } from '@/middleware/logger';
-import { withLogger } from '@/middleware/withLogger';
+import { describe, expect, it } from 'vitest';
+import { type HonoLoggerVariables, logger } from '@/middleware/logging/logger';
+import { withLogger } from '@/middleware/logging/withLogger';
 import { createMiddlewareTester } from '../utils';
 
 type Env = {

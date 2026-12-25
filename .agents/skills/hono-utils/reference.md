@@ -8,27 +8,30 @@
 
 ## Overview
 
-| Entry point         | Import                                    | Contents                                                                                                              |
-| ------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `hono-utils`        | `import { ... } from 'hono-utils'`        | All middleware, `QueueHandler`, router handlers (`onError`, `onNotFound`), utils (`formatZodError`, `getSecretValue`) |
-| `hono-utils/crypto` | `import { ... } from 'hono-utils/crypto'` | `HMAC`, `PBKDF2`, `SHA`                                                                                               |
-| `hono-utils/client` | `import { ... } from 'hono-utils/client'` | `createTypedClient`                                                                                                   |
+| Entry point         | Import                                    | Contents                                                                  |
+| ------------------- | ----------------------------------------- | ------------------------------------------------------------------------- |
+| `hono-utils`        | `import { ... } from 'hono-utils'`        | All middleware, `QueueHandler`, router handlers (`onError`, `onNotFound`) |
+| `hono-utils/utils`  | `import { ... } from 'hono-utils/utils'`  | `formatZodError`, `getSecretValue`                                        |
+| `hono-utils/crypto` | `import { ... } from 'hono-utils/crypto'` | `HMAC`, `JWT`, `PBKDF2`, `PKCE`, `Random`, `SHA`, `TOTP`                  |
+| `hono-utils/client` | `import { ... } from 'hono-utils/client'` | `createTypedClient`                                                       |
 
 - **Runtime**: Cloudflare Workers first, Node `>=18`. Library code uses Web
   Standard APIs (`Request`/`Response`, `crypto.subtle`, `Headers`, `URL`, ...).
-- **Stack**: TypeScript (strict), Hono `^4`, Zod `4`, `ua-parser-js`,
+- **Stack**: TypeScript (strict), Hono `^5`, Zod `4`, `ua-parser-js`,
   `hierarchical-area-logger`. `@cloudflare/workers-types` is a peer dependency.
 - **Middleware order matters** (see [Cross-cutting notes](#cross-cutting-notes)):
-  `logger` must be registered before `withLogger`, and before `clientInfo` /
-  `isBot` / `queue` when they log or read `c.var.logger`. `i18n` requires a
-  `language` variable set by middleware registered before it.
+  `logger` must be registered before `withLogger` and `routeLogger`, and
+  before `clientInfo` / `isBot` / `queue` when they log or read
+  `c.var.logger`. `i18n` requires a `language` variable set by middleware
+  registered before it.
 
 Module index:
 
 - [Client](#client) — `createTypedClient`
-- [Crypto](#crypto) — `HMAC`, `PBKDF2`, `SHA`
+- [Crypto](#crypto) — `HMAC`, `JWT`, `PBKDF2`, `PKCE`, `Random`, `SHA`, `TOTP`
 - [Middleware](#middleware) — `clientInfo`, `i18n`, `isBot`, `jsonValidator`,
-  `queryValidator`, `logger`, `queue`, `response`, `withLogger`
+  `queryValidator`, `logger`, `queue`, `response`, `routeLogger`, `withLogger`,
+  `sanitizeParams`, `sanitizeQueryParams`, `sanitizeJson`
 - [Queue](#queue) — `QueueHandler`
 - [Router](#router) — `onError`, `onNotFound`
 - [Utils](#utils) — `formatZodError`, `getSecretValue`
@@ -148,8 +151,9 @@ built on the [Web Crypto API](https://developer.mozilla.org/en-US/docs/Web/API/W
 
 ## HMAC
 
-HMAC-SHA256 signing helpers, worker-safe. Shared by webhook delivery pipelines
-(signer signs, clients verify) and Stripe-style webhook verification.
+HMAC-SHA256 signing helpers, worker-safe. Shared by the webhook delivery
+pipeline (the queue worker signs, clients verify) and Stripe-style webhook
+verification (Stripe signs, we verify).
 
 ### `HMAC.sha256Hex(secret, data)`
 
@@ -157,10 +161,10 @@ Computes an HMAC-SHA256 over `data` using the raw string `secret`, returned as
 a lowercase hex string. This is the canonical signature format for webhook
 deliveries (`X-<Service>-Signature: sha256=<hex>`) and Stripe v1 signatures.
 
-| Parameter | Type     | Description                                   |
-| --------- | -------- | --------------------------------------------- |
-| `secret`  | `string` | The raw secret key (imported as an HMAC key). |
-| `data`    | `string` | The message/payload to sign.                  |
+| Parameter | Type     | Description                                                  |
+| --------- | -------- | ------------------------------------------------------------ |
+| `secret`  | `string` | The non-empty raw secret key (throws `RangeError` if empty). |
+| `data`    | `string` | The message/payload to sign.                                 |
 
 **Returns:** `Promise<string>` — lowercase hex-encoded signature.
 
@@ -172,9 +176,13 @@ const signature = await HMAC.sha256Hex(env.WEBHOOK_SECRET, payload);
 
 ### `HMAC.timingSafeEqualHex(a, b)`
 
-Constant-time comparison of two hex strings (case-insensitive). Returns
-`false` immediately on length mismatch — lengths are not secret. Use it to
-verify a received signature; never compare signatures with `===`.
+Constant-time comparison of two hex strings (case-insensitive). Decodes both
+strings into byte arrays and compares them with a constant-time byte-XOR loop
+(`crypto.subtle` exposes no `timingSafeEqual` in any runtime, and the
+Node-only `node:crypto.timingSafeEqual` would break Workers compatibility).
+Returns `false` if either input is empty, odd-length, contains non-hex
+characters, or if the byte lengths differ.
+Use it to verify a received signature; never compare signatures with `===`.
 
 ### `HMAC.toHex(buffer)`
 
@@ -236,11 +244,11 @@ if (isMatch) {
 
 Derives a hex-encoded string from the input.
 
-| Parameter    | Type     | Default  | Description                                                                                                  |
-| ------------ | -------- | -------- | ------------------------------------------------------------------------------------------------------------ |
-| `input`      | `string` | —        | The plain-text string (password) to hash.                                                                    |
-| `salt`       | `string` | —        | A unique, random string per user. Must be at least 16 bytes after UTF-8 encoding — use `SHA.generateSalt()`. |
-| `iterations` | `number` | `600000` | The number of hashing rounds. Must be an integer in `[1, 2_000_000]`.                                        |
+| Parameter    | Type     | Default  | Description                                                                                               |
+| ------------ | -------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `input`      | `string` | —        | The plain-text string (password) to hash (max 1,024 UTF-8 bytes).                                         |
+| `salt`       | `string` | —        | A unique, random string per user. Must be 16–1,024 bytes after UTF-8 encoding — use `SHA.generateSalt()`. |
+| `iterations` | `number` | `600000` | The number of hashing rounds. Must be an integer in `[1_000, 2_000_000]`.                                 |
 
 **Returns:** `Promise<string>` (64-character hex string).
 
@@ -250,32 +258,33 @@ Checks if an input matches a stored hash.
 
 | Parameter    | Type     | Description                                                                             |
 | ------------ | -------- | --------------------------------------------------------------------------------------- |
-| `input`      | `string` | The plain-text password provided during login.                                          |
-| `salt`       | `string` | The salt used during the original hash.                                                 |
+| `input`      | `string` | The plain-text password provided during login (max 1,024 UTF-8 bytes).                  |
+| `salt`       | `string` | The salt used during the original hash (max 1,024 UTF-8 bytes).                         |
 | `storedHash` | `string` | The hex string retrieved from the database.                                             |
 | `iterations` | `number` | The iteration count used for the original hash. Must be an integer in `[1, 2_000_000]`. |
 
-**Returns:** `Promise<boolean>`. A malformed `storedHash` (empty, non-hex, or odd length) returns `false`.
+**Returns:** `Promise<boolean>`. Key derivation always runs before checking `storedHash` validity so malformed or placeholder hashes do not leak user existence via timing.
 
 ### Implementation Details
 
 #### Timing Attack Mitigation
 
-The `verify` function does not use standard string comparison (e.g., `===`). Instead, it performs a **Bitwise XOR** across the byte arrays:
+The `verify` function always completes the full PBKDF2 derivation first, then performs a **Bitwise XOR** across the 32-byte arrays:
 
 ```typescript
-let result = 0;
+let result = isValidHex ? 0 : 1;
 for (let i = 0; i < generatedBuffer.length; i++) {
   result |= generatedBuffer[i] ^ storedBuffer[i];
 }
 return result === 0;
 ```
 
-This ensures the function always takes the same amount of time to execute, regardless of how many bytes match, preventing attackers from guessing the hash character-by-character based on response latency.
+This ensures the function always takes the same amount of time to execute, regardless of how many bytes match or whether `storedHash` is malformed, preventing attackers from guessing the hash or enumerating users based on response latency.
 
 #### Input Validation
 
-- `iterations` is rejected with a `RangeError` unless it is an integer in `[1, 2_000_000]`. The upper bound guards against CPU denial-of-service when the count is read from untrusted storage (e.g. a tampered DB record).
+- `iterations` is rejected with a `RangeError` unless it is an integer in `[1_000, 2_000_000]` for `hash` (or `[1, 2_000_000]` for `verify` to support legacy records). The upper bound guards against CPU denial-of-service when the count is read from untrusted storage (e.g. a tampered DB record).
+- `input` and `salt` are rejected with a `RangeError` if they exceed 1,024 UTF-8 bytes.
 - `hash` requires a salt of at least 16 bytes after UTF-8 encoding. `verify` intentionally does **not** enforce the salt minimum so legacy records remain verifiable.
 
 #### Iteration Count
@@ -302,7 +311,7 @@ const salt = SHA.generateSalt(32);
 // Returns a Base64 string like: "4fG8zX..."
 ```
 
-- **`length`**: The number of random bytes to generate (Default: `16`).
+- **`length`**: The number of random bytes to generate (Default: `16`; must be an integer in `[16, 1_024]`, otherwise throws `RangeError`).
 - **Returns**: A `string` (Base64 encoded).
 
 #### `hash(options)`
@@ -340,10 +349,7 @@ This utility allows for both `salt` and `pepper` implementation:
 
 #### Internal Logic
 
-The function concatenates the strings in the following order:
-`[pepper][input][salt]`
-
-The combined string is then converted to a `Uint8Array` via `TextEncoder` before being processed by `crypto.subtle.digest`.
+When neither `pepper` nor `salt` is provided (or both are empty), `input` is hashed directly as UTF-8 bytes. When `pepper` or `salt` is present, each segment is length-prefixed with its UTF-8 byte count (`${pepperBytes}:${pepper}:${inputBytes}:${input}:${saltBytes}:${salt}`) to prevent boundary collisions before being encoded via `TextEncoder` and passed to `crypto.subtle.digest`.
 
 ### Security Notes
 
@@ -355,6 +361,147 @@ The combined string is then converted to a `Uint8Array` via `TextEncoder` before
 
 > [!NOTE]
 > While `hash()` is excellent for data integrity and simple hashing, for **password storage** use [`PBKDF2`](#pbkdf2), which provides "key stretching" that is significantly more resistant to brute-force attacks than a standard single-round SHA-256 hash.
+
+## Random
+
+Cryptographically secure random byte generators and RFC 4648 byte encoders/decoders built on `crypto.getRandomValues`.
+
+> [!NOTE]
+> `SHA.generateSalt()` already exists for Base64 password salts; `Random` is designed for secrets, tokens, and identifiers (e.g., 64-character hex webhook secrets, OAuth state tokens, or Base32 TOTP seeds) and exposes the underlying byte encoders/decoders used by `PKCE`, `TOTP`, and `JWT`.
+
+### Random Generators
+
+| Function                   | Description                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `Random.hex(length)`       | Generates `length` random bytes as a lowercase hex string (`2 * length` chars). |
+| `Random.base64(length)`    | Generates `length` random bytes as standard padded Base64 (RFC 4648 §4).        |
+| `Random.base64url(length)` | Generates `length` random bytes as unpadded Base64url (RFC 4648 §5).            |
+| `Random.base32(length)`    | Generates `length` random bytes as uppercase, unpadded Base32 (RFC 4648 §6).    |
+
+- `length`: number of random bytes; must be a positive integer in `[1, 65536]`, otherwise throws `RangeError`.
+
+### Byte Encoders & Decoders
+
+- `Random.encodeHex(bytes: Uint8Array): string` / `Random.decodeHex(hex: string): Uint8Array`
+- `Random.encodeBase64(bytes: Uint8Array): string` / `Random.decodeBase64(input: string): Uint8Array`
+- `Random.encodeBase64Url(bytes: Uint8Array): string` / `Random.decodeBase64Url(input: string): Uint8Array`
+- `Random.encodeBase32(bytes: Uint8Array): string` / `Random.decodeBase32(input: string): Uint8Array`
+
+```typescript
+import { Random } from 'hono-utils/crypto';
+
+const webhookSecret = Random.hex(32); // 64-char lowercase hex secret
+const stateToken = Random.base64url(24); // URL-safe OAuth state token
+const totpSeed = Random.base32(20); // 32-char uppercase Base32 secret
+```
+
+> [!NOTE]
+> `decodeBase64` / `decodeBase32` are intentionally lenient about canonical
+> form: non-canonical trailing padding bits decode silently. This is harmless
+> for JWT/TOTP/PKCE, where decoded bytes are never compared by identity.
+> Whitespace is **not** tolerated by `decodeBase64` — alphabet strictness is a
+> feature, not a bug.
+
+## PKCE
+
+RFC 7636 Proof Key for Code Exchange (PKCE) utilities using **S256** (`SHA-256` + `base64url`) exclusively.
+
+### Functions
+
+- `PKCE.generateVerifier(): string` — generates 32 random bytes encoded as a 43-character unpadded Base64url string.
+- `PKCE.challenge(verifier: string): Promise<string>` — validates `verifier` per RFC 7636 §4.1 (`43–128` chars in `[A-Za-z0-9-._~]`, else throws `RangeError`) and returns `base64url(SHA-256(verifier))`.
+- `PKCE.verify(verifier: string, challenge: string): Promise<boolean>` — validates `verifier` per RFC 7636 §4.1 and compares its S256 challenge against `challenge` in constant time.
+
+```typescript
+import { PKCE } from 'hono-utils/crypto';
+
+const verifier = PKCE.generateVerifier();
+const codeChallenge = await PKCE.challenge(verifier);
+const isValid = await PKCE.verify(verifier, codeChallenge);
+```
+
+## TOTP
+
+Time-Based One-Time Password (RFC 6238) and HMAC-Based One-Time Password dynamic truncation (RFC 4226) helpers compatible with Google Authenticator, 1Password, and Authy.
+
+### Functions
+
+- `TOTP.generateSecret(): string` — generates 20 random bytes as a 32-character uppercase, unpadded Base32 string.
+- `TOTP.generateUrl(options): string` — builds an `otpauth://totp/<issuer>:<account>?secret=...&issuer=...&algorithm=SHA1&digits=6&period=30` URI for QR code provisioning. Throws `RangeError` for secrets decoding to fewer than 16 bytes (128 bits), so a QR can never be provisioned for a secret that `generateCode` would later reject.
+- `TOTP.generateCode(secret, options?): Promise<string>` — computes a zero-padded 6- or 8-digit TOTP code (`time` in seconds, default `Date.now() / 1000`; `period` default `30`; `digits` default `6`; `algorithm` default `'SHA-1'`). Normalizes `secret` by trimming, uppercasing, and stripping spaces, dashes, and `=` padding. Throws `RangeError` on invalid Base32 characters **or secrets decoding to fewer than 16 bytes (128 bits)**.
+- `TOTP.verify(code, secret, options?): Promise<boolean>` — verifies `code` across steps `[counter - window, counter + window]` (default `window = 1`) in constant time. Returns `false` (never throws) on malformed `code` or `secret` (including secrets shorter than 16 bytes).
+
+```typescript
+import { TOTP } from 'hono-utils/crypto';
+
+const secret = TOTP.generateSecret();
+const otpauthUrl = TOTP.generateUrl({
+  secret,
+  issuer: 'MyApp',
+  account: 'user@example.com',
+});
+
+const code = await TOTP.generateCode(secret);
+const isValid = await TOTP.verify(code, secret, { window: 1 });
+```
+
+### Security Notes
+
+- **Secret strength:** secrets must decode to **at least 16 bytes (128 bits)** per RFC 4226 §4 — `generateCode` and `generateUrl` throw `RangeError`, and `verify` returns `false`, for shorter secrets. `TOTP.generateSecret()` emits 20 bytes (160 bits); always provision via `generateSecret()`.
+- **Rate limiting:** TOTP endpoints MUST be rate-limited (per account and per IP). Verification costs one HMAC per window step, so an unauthenticated endpoint is a CPU-amplification target.
+- **Replay protection:** TOTP has none. Track consumed codes (one-time use) and throttle failed attempts at the application layer.
+
+## JWT
+
+Zero-dependency Compact JWS (`HS256`, `RS256`, `ES256`), JWK, and JWKS utilities built exclusively on Web Crypto (`crypto.subtle`).
+
+### Security Guarantees
+
+- **Algorithm Pinning (`alg` confusion guard):** `JWT.verify` never trusts the token's `alg` header to choose verification keys. Callers must pin `alg`, and passing a mismatched key type (e.g., an RSA public key with `alg: 'HS256'` or a string secret with `alg: 'RS256'`) throws `RangeError`.
+- **No `none` algorithm:** `alg: 'none'` is rejected at both compile time and runtime.
+- **Temporal Claim Validation:** Validates `exp` and `nbf` (in Unix seconds, must be finite integers when present) with configurable `clockTolerance` (in seconds, default `0`). `iat` is informational per RFC 7519 and is **not** validated — freshness enforcement (any iat window) belongs to the DPoP / nonce layer, not this library.
+- **Constant-Time HMAC Comparison:** `HS256` signature verification uses constant-time byte comparison.
+- **HS256 Secret Strength:** `JWT.sign` requires an `HS256` `secret` of at least **32 bytes (256 bits)** and throws `RangeError` otherwise — shorter secrets are brute-forceable offline from a single captured token. Use a generated secret (e.g., `Random.hex(32)`), never a password. `JWT.verify` deliberately stays lenient (any non-empty secret) so tokens signed before the limit still verify during the migration window.
+- **`crit` Header Rejection:** tokens declaring critical header extensions (RFC 7515 §4.1.11) are rejected — the library supports none.
+- **Claim Validation Scope:** `iss`/`aud` are validated when the `issuer`/`audience` options are passed to `JWT.verify` or `JWT.verifyWithJWKS` (mismatches return `null`). Without these options the claims are returned unchecked. `jti` and any custom claims are always the caller's responsibility — compare them against your expected values after `verify` succeeds (audience/issuer confusion is the top real-world JWT bug).
+
+### Functions
+
+- `JWT.sign(payload, options): Promise<string>` — signs `payload` with `{ alg: 'HS256' | 'RS256' | 'ES256', secret?, key?, kid?, header? }`.
+- `JWT.verify(token, options): Promise<Record<string, unknown> | null>` — verifies signature and temporal claims against `{ alg, secret?, key?, clockTolerance?, issuer?, audience? }`. `issuer`/`audience` accept a string or array of accepted values and enable `iss`/`aud` claim validation. Returns `null` on invalid/expired tokens; throws `RangeError` on missing or mismatched key/secret configuration.
+- `JWT.decode(token): { header: Record<string, unknown>; payload: Record<string, unknown> } | null` — unsafe decode without verification for pre-checks (e.g., reading `kid`).
+- `JWT.generateKeyPair(alg: 'RS256' | 'ES256'): Promise<CryptoKeyPair>` — generates an extractable 2048-bit RSA or P-256 ECDSA key pair.
+- `JWT.exportJWK(key: CryptoKey): Promise<JsonWebKey>` — exports a `CryptoKey` to JWK with normalized `alg`.
+- `JWT.importJWK(jwk: JsonWebKey, usage: KeyUsage[]): Promise<CryptoKey>` — imports a JWK into a `CryptoKey`.
+- `JWT.jwkThumbprint(jwk: JsonWebKey): Promise<string>` — computes the RFC 7638 canonical SHA-256 thumbprint (Base64url).
+- `JWT.buildJWKS(keys: Array<{ jwk: JsonWebKey; kid?: string; use?: 'sig' }>): { keys: Record<string, unknown>[] }` — builds a public JWKS object with `kid` defaulting to the RFC 7638 thumbprint and private key parameters stripped. Symmetric (`oct`) keys are **rejected** (throws `RangeError`) — a public JWKS must only expose asymmetric keys, so misconfiguration fails fast at deploy time.
+- `JWT.verifyWithJWKS(token, { jwks, algs?, clockTolerance?, issuer?, audience? }): Promise<Record<string, unknown> | null>` — selects candidate keys by `kid` (or key type matching `alg`) and verifies the token. `issuer` (single string) / `audience` (string or array) enable `iss`/`aud` validation: they are checked **once, after a key verifies the signature**, and a mismatch returns `null` immediately — remaining keys are not tried (the claims are key-independent).
+
+```typescript
+import { JWT } from 'hono-utils/crypto';
+
+const { privateKey, publicKey } = await JWT.generateKeyPair('ES256');
+const publicJwk = await JWT.exportJWK(publicKey);
+const jwks = JWT.buildJWKS([{ jwk: publicJwk }]);
+
+const token = await JWT.sign(
+  { sub: 'user_123', exp: Math.floor(Date.now() / 1000) + 900 },
+  { alg: 'ES256', key: privateKey, kid: jwks.keys[0].kid as string }
+);
+
+const payload = await JWT.verifyWithJWKS(token, {
+  jwks: jwks as { keys: JsonWebKey[] },
+});
+```
+
+> [!NOTE]
+> `importJWK` imports keys with `extractable: true`: any code holding the
+> `CryptoKey` can export the private material. On Cloudflare Workers a
+> `CryptoKey` never leaves the isolate (it is not serializable between
+> requests or workers), and code able to call `exportKey` already has access
+> to the JWK in storage (KV/secrets) — so there is no escalation.
+> Extractability is required for key rotation: exporting a freshly generated
+> private key back into storage.
 
 ---
 
@@ -457,7 +604,8 @@ The `client` object injected into the context contains three main categories of 
 
 Extracted directly from the Cloudflare edge request.
 
-- **Location:** `city`, `country`, `continent`, `region`, `timezone`.
+- **Location:** `city`, `country`, `continent`, `region`, `regionCode`,
+  `postalCode`, `timezone`.
 - **Network:** `asn`, `colo` (Cloudflare Data Center), `ip`.
 - **Coordinates:** `latitude`, `longitude`.
 
@@ -801,6 +949,251 @@ app.get(
 
 > [!TIP]
 > Use `z.coerce.*` for query values, which always arrive as strings.
+
+## sanitizeParams
+
+URL parameter sanitization middleware. It validates every listed URL param
+against a **sanitize rule** and exposes strongly-typed `c.var.getParams()` to
+the handler. Params are URI-decoded (double-encoding safe) before scanning.
+
+Sanitization separates **threats** (attack patterns) from **validation
+issues** (ordinary input errors):
+
+- A detected threat throws `ThreatAlertError` by default (handle it in
+  `app.onError`; the class is exported from the main entry — see
+  [Threat alerts in `app.onError`](#threat-alerts-in-apponerror)), or
+  `HTTPException(400)` when `badRequestOnFailure: true`.
+- A validation issue always throws `HTTPException(400)`; it is never treated
+  as a security alert.
+
+### Usage
+
+```typescript
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { sanitizeParams } from 'hono-utils';
+
+const app = new Hono();
+
+app.get(
+  '/user/:id',
+  sanitizeParams({
+    id: { schema: z.string().uuid() },
+    page: { schema: z.coerce.number(), maxLength: 3 },
+    tag: { schema: z.string(), normalize: true },
+  }),
+  (c) => {
+    const { id, page, tag } = c.var.getParams(); // { id: string; page: number; tag: string }
+    return c.json({ id, page, tag });
+  }
+);
+```
+
+### API Reference
+
+#### `sanitizeParams(rules, options?)`
+
+| Parameter | Type                           | Description                                         |
+| --------- | ------------------------------ | --------------------------------------------------- |
+| `rules`   | `Record<string, SanitizeRule>` | Map of URL param names to sanitize rules.           |
+| `options` | `SanitizeOptions`              | Optional. Failure behavior (`badRequestOnFailure`). |
+
+#### `SanitizeRule`
+
+| Option      | Type           | Default  | Description                                                                      |
+| ----------- | -------------- | -------- | -------------------------------------------------------------------------------- |
+| `schema`    | `z.ZodType<T>` | required | Zod schema for type validation & coercion; its output type drives `getParams()`. |
+| `maxLength` | `number`       | –        | Hard string length ceiling, checked **before** Zod (ReDoS protection).           |
+| `minLength` | `number`       | –        | Hard string length floor.                                                        |
+| `normalize` | `boolean`      | `false`  | Trim whitespace and strip ASCII control characters from strings.                 |
+
+#### `SanitizeOptions`
+
+| Option                | Type      | Default | Description                                                                                                                                                               |
+| --------------------- | --------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `badRequestOnFailure` | `boolean` | `false` | When `true`, a detected threat returns `HTTPException(400)`; otherwise it throws `ThreatAlertError` (see [Threat alerts in `app.onError`](#threat-alerts-in-apponerror)). |
+
+### Error Handling
+
+| Failure                              | Response                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Threat (default)                     | `ThreatAlertError` carrying the `SecurityAlert` — handle in `app.onError`.                 |
+| Threat + `badRequestOnFailure: true` | `400` with generic message `"Sanitization failed"` (threat details never exposed).         |
+| Schema violation                     | `400` with `formatZodError` output, e.g. `: Invalid input: expected number, received NaN`. |
+| Length                               | `400` with `field: message`, e.g. `id: Invalid length`.                                    |
+
+### Threat alerts in `app.onError`
+
+`ThreatAlertError` is exported from the main `hono-utils` entry point (along
+with the `SanitizeRule`, `SecurityAlert`, and `SanitizeResult` types), so you
+can catch it with `instanceof`. It
+carries the full `SecurityAlert` and `SanitizeResult`:
+
+Detected threat types, ordered most-to-least common (`alert.threat`):
+`XSS`, `SQL_INJECTION`, `PATH_TRAVERSAL`, `COMMAND_INJECTION`,
+`NOSQL_INJECTION`, `CONTROL_CHAR`. Scanning stops at the **first** hit and
+the remaining checks (length/schema) are skipped.
+
+| Property  | Type             | Description                                                 |
+| --------- | ---------------- | ----------------------------------------------------------- |
+| `name`    | `string`         | Always `'ThreatAlertError'`.                                |
+| `message` | `string`         | `Threat detected in <source> "<field>": <THREAT>`           |
+| `alert`   | `SecurityAlert`  | `source`, `fieldName`, `rawValue`, `decodedValue`, `threat` |
+| `result`  | `SanitizeResult` | The full sanitize result.                                   |
+
+```typescript
+import { ThreatAlertError } from 'hono-utils';
+
+app.onError((err, c) => {
+  if (err instanceof ThreatAlertError) {
+    console.error(err.alert); // { source, fieldName, rawValue, decodedValue, threat }
+    return c.json({ error: 'Request rejected' }, 403);
+  }
+
+  throw err;
+});
+```
+
+`SecurityAlert`, `SanitizeResult`, and `SanitizeRule` are exported as types
+from the main entry, so `err.alert` and `err.result` can be typed directly.
+
+### Type Inference
+
+`c.var.getParams()` output types are inferred from the rule schemas
+(`InferRuleValue`). Add rules with
+`satisfies Record<string, SanitizeRule>` to keep inference exact.
+
+## sanitizeQueryParams
+
+Query parameter sanitization middleware. It validates every listed query
+param against a **sanitize rule** and exposes strongly-typed
+`c.var.getQueryParams()` to the handler.
+
+Query values always arrive as strings (percent-decoded once by the router);
+double-encoded payloads are decoded before scanning. A missing query param
+is passed to the schema as `undefined` — use an optional schema (e.g.
+`z.string().optional()`) to accept it.
+
+Same threat/issue split as [`sanitizeParams`](#sanitizeparams):
+
+- A detected threat throws `ThreatAlertError` by default (see
+  [Threat alerts in `app.onError`](#threat-alerts-in-apponerror)), or
+  `HTTPException(400)` when `badRequestOnFailure: true`.
+- A validation issue always throws `HTTPException(400)`.
+
+### Usage
+
+```typescript
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { sanitizeQueryParams } from 'hono-utils';
+
+const app = new Hono();
+
+app.get(
+  '/search',
+  sanitizeQueryParams({
+    q: { schema: z.string().min(1) },
+    page: { schema: z.coerce.number().min(1) },
+  }),
+  (c) => {
+    const { q, page } = c.var.getQueryParams(); // { q: string; page: number | undefined }
+    return c.json({ q, page });
+  }
+);
+```
+
+### API Reference
+
+#### `sanitizeQueryParams(rules, options?)`
+
+| Parameter | Type                           | Description                                         |
+| --------- | ------------------------------ | --------------------------------------------------- |
+| `rules`   | `Record<string, SanitizeRule>` | Map of query param names to sanitize rules.         |
+| `options` | `SanitizeOptions`              | Optional. Failure behavior (`badRequestOnFailure`). |
+
+Accepts the same [`SanitizeRule`](#sanitizerule) options as `sanitizeParams`.
+A missing query param is passed to the schema as `undefined`; use
+`schema.optional()` to accept it.
+
+### Error Handling
+
+Same table as [`sanitizeParams`](#sanitizeparams). Alerts for query threats
+carry `source: 'query'`.
+
+### Type Inference
+
+`c.var.getQueryParams()` output types are inferred from the rule schemas.
+The middleware also declares Hono RPC input types (`in: { query }`), so
+`hc` clients get typed query arguments.
+
+## sanitizeJson
+
+JSON body sanitization middleware. It validates every listed body field
+against a **sanitize rule** and exposes strongly-typed `c.var.getJson()` to
+the handler while preserving Hono RPC (`hc`) input types.
+
+Same threat/issue split as [`sanitizeParams`](#sanitizeparams):
+
+- A detected threat throws `ThreatAlertError` by default (see
+  [Threat alerts in `app.onError`](#threat-alerts-in-apponerror)), or
+  `HTTPException(400)` when `badRequestOnFailure: true`.
+- A validation issue always throws `HTTPException(400)`.
+- A malformed JSON body is a plain data failure: `HTTPException(400)` with
+  message `"Malformed JSON"`.
+
+### Usage
+
+```typescript
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { sanitizeJson } from 'hono-utils';
+
+const app = new Hono();
+
+const route = app.post(
+  '/user',
+  sanitizeJson({
+    name: { schema: z.string().min(2) },
+    age: { schema: z.coerce.number().min(0).max(150) },
+  }),
+  (c) => {
+    const { name, age } = c.var.getJson(); // { name: string; age: number }
+    return c.json({ name, age }, 201);
+  }
+);
+
+export type AppType = typeof route; // hc() input types flow through the rules
+```
+
+### API Reference
+
+#### `sanitizeJson(rules, options?)`
+
+| Parameter | Type                           | Description                                         |
+| --------- | ------------------------------ | --------------------------------------------------- |
+| `rules`   | `Record<string, SanitizeRule>` | Map of JSON body field names to sanitize rules.     |
+| `options` | `SanitizeOptions`              | Optional. Failure behavior (`badRequestOnFailure`). |
+
+Accepts the same [`SanitizeRule`](#sanitizerule) options as
+`sanitizeParams`. A missing JSON field is passed to the schema as
+`undefined`; use `schema.optional()` to accept it.
+
+### Error Handling
+
+Same table as [`sanitizeParams`](#sanitizeparams), plus:
+
+| Failure         | Response                              |
+| --------------- | ------------------------------------- |
+| Malformed JSON  | `400` with message `"Malformed JSON"` |
+| Non-object root | `400` with message `"Malformed JSON"` |
+
+### RPC Type Safety
+
+The middleware declares Hono RPC input/output types
+(`InferRulesInputMap`/`InferRulesMap`), so `createTypedClient` and `hc`
+clients accept exactly the input types the rule schemas accept and receive
+the coerced output types from `getJson()`.
 
 ## logger
 
@@ -1378,6 +1771,118 @@ If `logger` has not run yet, `withLogger` throws `Logger should be initialized b
 > [!TIP]
 > **Keep middleware focused.** Because `withLogger` handles the logger lookup, scoping, and `next()` for you, the wrapped implementation only needs to contain the middleware's own logic. If the middleware fails, throw as usual — the error propagates to your global `onError` handler, where the logger is still available for dumping.
 
+## routeLogger
+
+The `routeLogger` middleware injects a `routeLogger()` function into the context. Calling it returns the request logger scoped to an area named after the matched route's path (e.g. `/users/:id`), so route handlers can write logs to an area derived from the route itself — without manually calling `c.var.logger.getArea(...)` with the route path each time.
+
+It is a plain middleware (no factory call): register it with `app.use` and call `c.get('routeLogger')()` inside handlers.
+
+### Features
+
+- **Requires the `logger` middleware:** Throws a clear error when `routeLogger` runs before `logger`, preventing cryptic `undefined` access errors.
+- **Route-derived Areas:** The returned area name is the matched route's path (via the `routePath` helper from `hono/route`), so logs are automatically grouped per endpoint.
+- **Lazy Scoping:** The area is resolved when the injected function is called — inside the route handler — so it reflects the handler's route path even when the middleware is registered globally (`app.use('*', routeLogger)`).
+- **Typed Context:** Requires `Variables` to include `HonoLoggerVariables`; handlers receive a typed `c.var.routeLogger`.
+
+### Usage
+
+#### 1. Prerequisites
+
+`routeLogger` must run **after** the [`logger`](#logger) middleware, which injects `c.var.logger`.
+
+```typescript
+import { Hono } from 'hono';
+import {
+  logger,
+  routeLogger,
+  type HonoLoggerVariables,
+  type HonoRouteLoggerVariables,
+} from 'hono-utils';
+
+type Env = {
+  Variables: HonoLoggerVariables & HonoRouteLoggerVariables;
+};
+
+const app = new Hono<Env>();
+
+app.use('*', logger({ details: { instance: 'api-gateway' } }));
+app.use('*', routeLogger);
+```
+
+#### 2. Logging in Route Handlers
+
+Call `routeLogger()` to get the area-scoped log methods. The area is named after the route the handler is registered on:
+
+```typescript
+app.get('/users/:id', (c) => {
+  const routeLogger = c.get('routeLogger');
+
+  routeLogger().info('Fetching user data', { userId: c.req.param('id') });
+
+  return c.json({ id: c.req.param('id') });
+});
+```
+
+The logs are written to the `/users/:id` area. When dumping the request log:
+
+```typescript
+const dump = c.var.logger.dump();
+// dump['/users/:id'] -> [{ type: 'info', message: 'Fetching user data', ... }, ...]
+```
+
+Registering `routeLogger` on a sub-path works the same way — the area still reflects the handler's full route path:
+
+```typescript
+app.use('/api/*', routeLogger);
+
+app.get('/api/users/:id', (c) => {
+  c.get('routeLogger')().info('API request'); // logged to the '/api/users/:id' area
+});
+```
+
+### API Reference
+
+#### `routeLogger`
+
+A Hono middleware (registered as-is, no factory call). Requires `Variables` to include `HonoLoggerVariables` (i.e. the `logger` middleware must be registered first); injects `routeLogger` into the context.
+
+#### `HonoRouteLoggerVariables`
+
+```typescript
+type HonoRouteLoggerVariables = {
+  routeLogger: () => RouteLoggerFunctions;
+};
+```
+
+#### `RouteLoggerFunctions`
+
+The value returned by `routeLogger()` — the area-scoped log methods for the matched route's path:
+
+| Member  | Type       | Description                                                      |
+| ------- | ---------- | ---------------------------------------------------------------- |
+| `info`  | `function` | Logs an `info` entry to the route's area.                        |
+| `warn`  | `function` | Logs a `warn` entry to the route's area.                         |
+| `error` | `function` | Logs an `error` entry to the route's area (accepts `Error` too). |
+| `log`   | `function` | Logs a `log` entry to the route's area.                          |
+| `debug` | `function` | Logs a `debug` entry to the route's area.                        |
+
+### Technical Details
+
+#### Middleware Order
+
+`routeLogger` reads `c.var.logger`, which is set by the `logger` middleware. Register `logger` **before** `routeLogger`:
+
+```typescript
+app.use('*', logger({ details: { instance: 'api' } })); // 1. logger first
+app.use('*', routeLogger); // 2. then routeLogger
+```
+
+If `logger` has not run yet, `routeLogger` throws `Logger should be initialized before middleware`.
+
+#### Area Resolution
+
+The injected function resolves the area lazily — the `routePath(c)` helper from `hono/route` is evaluated when the function is called, inside the route handler. The area therefore reflects the **handler's** route path (e.g. `/users/:id`), not the path where the middleware itself was registered (e.g. `*` when applied globally). The deprecated `c.req.routePath` getter is not used.
+
 ---
 
 # Queue
@@ -1455,37 +1960,40 @@ export type QueueProducer = ReturnType<typeof queueHandler.getProducer>;
 ### Usage in a Worker
 
 ```TypeScript
-import { Hono } from 'hono'
+import { Hono } from 'hono';
 import type { Queue } from '@cloudflare/workers-types';
 import { queue } from 'hono-utils';
 import { queueHandler, type QueueProducer } from './queue';
 
 type Env = {
-    Bindings: {
-        QUEUE: Queue
-    },
-    Variables: {
-        QUEUE: QueueProducer
-    }
-}
+  Bindings: {
+    QUEUE: Queue;
+  };
+  Variables: {
+    QUEUE: QueueProducer;
+  };
+};
 
-const app = new Hono<Env>()
+const app = new Hono<Env>();
 
-app.use('*', queue({
+app.use(
+  '*',
+  queue({
     name: 'QUEUE',
     queueHandler,
-}))
+  })
+);
 
 app.get('/email', async (c) => {
-    await c.var.QUEUE('email', {
-        to: 'test@example.com',
-        subject: 'Test',
-        body: 'Test',
-    })
-    return c.text('Email sent!')
-})
+  await c.var.QUEUE('email', {
+    to: 'test@example.com',
+    subject: 'Test',
+    body: 'Test',
+  });
+  return c.text('Email sent!');
+});
 
-export default app
+export default app;
 ```
 
 ### Export the Consumer
@@ -1747,7 +2255,7 @@ The `formatZodError` function converts a [Zod](https://zod.dev) validation error
 
 ```typescript
 import { z } from 'zod';
-import { formatZodError } from 'hono-utils';
+import { formatZodError } from 'hono-utils/utils';
 
 const schema = z.object({
   user: z.object({
@@ -1768,9 +2276,9 @@ if (!result.success) {
 
 #### `formatZodError(error)`
 
-| Parameter | Type         | Description                     |
-| --------- | ------------ | ------------------------------- |
-| `error`   | `z.ZodError` | The Zod error object to format. |
+| Parameter | Type                               | Description                                             |
+| --------- | ---------------------------------- | ------------------------------------------------------- |
+| `error`   | `z.ZodError \| z.core.$ZodIssue[]` | The Zod error object, or its raw issue list, to format. |
 
 **Returns:** `string` — a comma-separated list of `path: message` entries.
 
@@ -1789,7 +2297,7 @@ name: Expected string, received number, age: Expected number, received string
 ```
 
 > [!TIP]
-> This utility is what powers the compact error responses returned by the [`jsonValidator`](#jsonvalidator) and [`queryValidator`](#queryvalidator) middleware.
+> This utility is what powers the compact error responses returned by the [`jsonValidator`](#jsonvalidator), [`queryValidator`](#queryvalidator) and the sanitizer middlewares ([`sanitizeParams`](#sanitizeparams), [`sanitizeJson`](#sanitizejson)).
 
 ## getSecretValue
 
@@ -1798,7 +2306,7 @@ The `getSecretValue` function normalizes access to a secret that may be supplied
 ### Usage
 
 ```typescript
-import { getSecretValue } from 'hono-utils';
+import { getSecretValue } from 'hono-utils/utils';
 
 // A secret read directly from the environment as a string
 const fromString = await getSecretValue('my-secret-value');
@@ -1824,20 +2332,29 @@ When `value` is a `string` it is returned as-is. When it is a `SecretsStoreSecre
 # Cross-cutting notes
 
 - **Middleware order** (Hono executes in registration order):
-  - `logger` must be registered **before** `withLogger` (throws otherwise) and
-    before `clientInfo` / `isBot` / `queue` when they log (`useLogger: true`)
-    or read `c.var.logger`.
+  - `logger` must be registered **before** `withLogger` and `routeLogger`
+    (they throw otherwise) and before `clientInfo` / `isBot` / `queue` when
+    they log (`useLogger: true`) or read `c.var.logger`.
   - `i18n` requires a `language` variable set by middleware registered
     **before** it (throws otherwise).
   - `queue` must be registered **after** `logger` to read the logger in
     `callOnFinalization`.
 - **Context variables**: `c.var.logger`, `c.var.eventId` (`logger`),
   `c.var.res` (`response`), `c.var.t` (`i18n`), `c.get('client')`
-  (`clientInfo`), `c.get('isBot')` (`isBot`), `c.get('<name>')` (`queue`).
+  (`clientInfo`), `c.get('isBot')` (`isBot`), `c.get('<name>')` (`queue`),
+  `c.get('routeLogger')` (`routeLogger`), `c.var.getParams()`
+  (`sanitizeParams`), `c.var.getQueryParams()` (`sanitizeQueryParams`),
+  `c.var.getJson()` (`sanitizeJson`).
 - **Cloudflare-only features**: `clientInfo` and `isBot` read `req.raw.cf` and
   throw outside the Workers runtime (or a Cloudflare proxy).
 - **Errors**: `jsonValidator`/`queryValidator` throw `HTTPException` 400 with
-  `formatZodError` messages; `onError`/`onNotFound` return `{ message }` JSON
-  bodies; `response` standardizes success as `{ message, data }`.
+  `formatZodError` messages; the sanitizer middlewares throw
+  `ThreatAlertError` (exported from the main entry; see
+  [Threat alerts in `app.onError`](#threat-alerts-in-apponerror)) for
+  detected threats by default (an `app.onError` handler is required) or
+  `HTTPException` 400 with `badRequestOnFailure: true` —
+  validation issues and malformed JSON always return `HTTPException` 400;
+  `onError`/`onNotFound` return `{ message }` JSON bodies; `response`
+  standardizes success as `{ message, data }`.
 - **Tracing**: `logger` returns the request `eventId` via the `x-event-id`
   response header by default (override with `eventIdHeader`).
